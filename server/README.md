@@ -20,15 +20,21 @@ On failure: `{ "ok": false, "error": "…", "blocked": true }` (see "If it is bl
 1. Install the Vercel CLI: `npm i -g vercel`
 2. From this `server/` folder: `vercel` (follow the prompts) then `vercel --prod`.
    - Or import the repo in the Vercel dashboard and set the **Root Directory** to `server`.
-3. Your endpoint is `https://<your-project>.vercel.app/api/reel`.
+3. Set a Vercel **Environment Variable** named `READER_TOKEN` to a long random secret (at least 16 characters;
+   for example the output of `openssl rand -hex 24`), then redeploy. Without it the server answers nobody (503).
+   Every request must send `Authorization: Bearer <READER_TOKEN>`, so nobody who finds the URL can use it (or
+   your `IG_COOKIE` session, if you set one).
+4. Your endpoint is `https://<your-project>.vercel.app/api/reel`.
 
 ## Test it (this is the make-or-break step)
 
-Open in a browser (replace the code with any public reel's shortcode, the bit after `/reel/`):
+Run this (replace the code with any public reel's shortcode, the bit after `/reel/`, and the token with yours):
 
 ```
-https://<your-project>.vercel.app/api/reel?code=Bt0lmZ1A7uu
+curl -H "Authorization: Bearer $READER_TOKEN" "https://<your-project>.vercel.app/api/reel?code=Bt0lmZ1A7uu"
 ```
+
+`401` means the token is wrong or missing; `503` means `READER_TOKEN` is not set on the server.
 
 - If you get `"ok": true` with a real `caption` → **Vercel can read Instagram**, and the phone app can be wired to it.
 - If you get `"blocked": true` → Instagram refused the server's IP (very common on datacenter hosts like Vercel).

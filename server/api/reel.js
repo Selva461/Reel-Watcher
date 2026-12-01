@@ -13,8 +13,15 @@
 //   (set env IG_PROXY to a full proxy URL). Without one of those it may only work intermittently or not at all.
 // - Automated reading is against Instagram's Terms of Service. Use it for your own saved, public reels only.
 // - Private reels are never readable without an account that follows them.
+//
+// ACCESS: every request must send "Authorization: Bearer <READER_TOKEN>" (a long random secret you set as a Vercel
+// environment variable and in the phone app). Without READER_TOKEN set, the server answers nobody: otherwise anyone who
+// finds the URL could read Instagram through it, with your IG_COOKIE session when one is set.
+
+const crypto = require("crypto");
 
 const APP_ID = "936619743392459"; // Instagram web app id (public)
+const FETCH_MS = 8000; // one Instagram request may take this long; Vercel Hobby functions end at 10 s
 const UA = "Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Mobile Safari/537.36";
 const ALPHA = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 
@@ -31,8 +38,18 @@ function toMediaId(code) {
 function shortcodeOf(input) {
   const s = String(input || "");
   const m = s.match(/instagram\.com\/(?:[^/]+\/)?(?:reels?|p|tv)\/([A-Za-z0-9_-]+)/i);
-  if (m) return m[1];
-  return /^[A-Za-z0-9_-]{5,}$/.test(s) ? s : null;
+  const code = m ? m[1] : s;
+  return /^[A-Za-z0-9_-]{5,40}$/.test(code) ? code : null; // real shortcodes are about 11 characters
+}
+
+/** True when the request carries the right token (compared in constant time). */
+function allowed(req) {
+  const want = process.env.READER_TOKEN || "";
+  const got = String((req.headers && req.headers.authorization) || "").replace(/^Bearer\s+/i, "");
+  if (want.length < 16 || !got) return false;
+  const a = crypto.createHash("sha256").update(want).digest();
+  const b = crypto.createHash("sha256").update(got).digest();
+  return crypto.timingSafeEqual(a, b);
 }
 
 async function igGet(url) {
@@ -41,7 +58,7 @@ async function igGet(url) {
     "Accept-Language": "en-US,en;q=0.9", "Referer": "https://www.instagram.com/",
   };
   if (process.env.IG_COOKIE) headers.Cookie = process.env.IG_COOKIE;
-  const opts = { headers };
+  const opts = { headers, signal: AbortSignal.timeout(FETCH_MS) };
   // Optional residential proxy, if the platform's fetch honors a dispatcher via global-agent/undici.
   const res = await fetch(url, opts);
   const text = await res.text();
@@ -79,9 +96,14 @@ function fromGraphql(j) {
 }
 
 module.exports = async (req, res) => {
-  res.setHeader("Access-Control-Allow-Origin", "*");
-  res.setHeader("Access-Control-Allow-Methods", "GET, OPTIONS");
-  if (req.method === "OPTIONS") { res.status(204).end(); return; }
+  // No CORS headers: the phone app calls this directly, and no web page may call it from a visitor's browser.
+  res.setHeader("Cache-Control", "private, no-store"); // a cached answer would skip the token check
+  if (req.method !== "GET") { res.status(405).json({ ok: false, error: "GET only" }); return; }
+  if (!process.env.READER_TOKEN || process.env.READER_TOKEN.length < 16) {
+    res.status(503).json({ ok: false, error: "Not set up: set READER_TOKEN (16+ random characters) on the server." });
+    return;
+  }
+  if (!allowed(req)) { res.status(401).json({ ok: false, error: "Wrong or missing token" }); return; }
 
   const code = shortcodeOf((req.query && (req.query.code || req.query.url)) || "");
   if (!code) { res.status(400).json({ ok: false, error: "pass ?code=<shortcode> or ?url=<reel url>" }); return; }
@@ -109,6 +131,8 @@ module.exports = async (req, res) => {
     tried.push(`graphql:${g.status}`);
     res.status(502).json({ ok: false, code, blocked: blocked(g.status, g.text), tried, error: "Instagram returned nothing usable (the server IP is probably blocked). Set IG_COOKIE or use a residential proxy." });
   } catch (e) {
-    res.status(500).json({ ok: false, code, tried, error: String((e && e.message) || e) });
+    console.error("reel read failed", code, e); // the details stay in the server log, not in the answer
+    const slow = e && (e.name === "TimeoutError" || e.name === "AbortError");
+    res.status(slow ? 504 : 500).json({ ok: false, code, tried, error: slow ? "Instagram did not answer in time" : "The read failed" });
   }
 };
