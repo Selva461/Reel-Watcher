@@ -52,8 +52,21 @@ public class MainActivity extends Activity implements Host {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         prefs = getSharedPreferences("reelshelf", MODE_PRIVATE);
+        CookieManager.getInstance().setAcceptCookie(false);
+        CookieManager.getInstance().removeAllCookies(null);  // older versions signed a page into Instagram: forget it
+        local = new LocalBridge(this, prefs);
+        prefs.edit().remove("mode").remove("url").apply();  // the old Termux/PC mode is gone
+        showPage();
+        WorkService.STOP_HOOKS.add(stopHook);
+        NightRun.schedule(this);  // the nightly run (on unless switched off in Settings)
+        if (NightRun.prefs(this).getBoolean("nightly_check", false)) NightlyCheck.schedule(this, true);  // drops the old Wi-Fi + charger rule
+        TempSweeper.startOnce(this);  // once per process, 20 s from now, on its own thread: removes the app's own leftover temp files
+    }
+
+    /** Makes the WebView and opens the built-in page in it: at start, and again after Android ended the page (pageGone). */
+    private void showPage() {
         web = new WebView(this);
-        web.setBackgroundColor(0xFF15161A);
+        web.setBackgroundColor(0xFF0A0B0F);  // app.css --bg: no lighter flash before the page draws
         setContentView(web);
 
         WebSettings s = web.getSettings();
@@ -62,10 +75,7 @@ public class MainActivity extends Activity implements Host {
         s.setMediaPlaybackRequiresUserGesture(false);
         s.setAllowFileAccess(false);
         s.setAllowContentAccess(false);
-        CookieManager.getInstance().setAcceptCookie(false);
-        CookieManager.getInstance().removeAllCookies(null);  // older versions signed a page into Instagram: forget it
 
-        local = new LocalBridge(this, prefs);
         web.addJavascriptInterface(local, "RN");
         web.setWebViewClient(new WebViewClient() {
             @Override
@@ -80,6 +90,12 @@ public class MainActivity extends Activity implements Host {
                 if (scheme.equals("file")) return false;
                 openExternal(u);  // Instagram links, help pages: open in their own app or the browser
                 return true;
+            }
+
+            @Override
+            public boolean onRenderProcessGone(WebView view, android.webkit.RenderProcessGoneDetail detail) {
+                pageGone(view);
+                return true;  // handled: without this Android closes the whole app along with the page
             }
         });
         web.setWebChromeClient(new WebChromeClient() {
@@ -97,12 +113,43 @@ public class MainActivity extends Activity implements Host {
                 return true;
             }
         });
-        prefs.edit().remove("mode").remove("url").apply();  // the old Termux/PC mode is gone
         web.loadUrl(LOCAL_PAGE);
-        WorkService.STOP_HOOKS.add(stopHook);
-        NightRun.schedule(this);  // the nightly run (on unless switched off in Settings)
-        if (NightRun.prefs(this).getBoolean("nightly_check", false)) NightlyCheck.schedule(this, true);  // drops the old Wi-Fi + charger rule
-        TempSweeper.startOnce(this);  // once per process, 20 s from now, on its own thread: removes the app's own leftover temp files
+    }
+
+    private long lastGone;
+
+    /**
+     * The page's renderer crashed, or Android ended it to free memory (likeliest with a big library while the app is in
+     * the background). Everything the page had saved stays saved (LibraryFile); what it was doing stops, as with Stop,
+     * and the page opens again. A page that is lost again within a minute is not reopened in a loop: the app closes.
+     */
+    private void pageGone(WebView dead) {
+        if (dead != web) {  // an older page, already replaced
+            dead.destroy();
+            return;
+        }
+        if (fileCallback != null) {  // a file picker opened by the lost page: its answer has nowhere to go
+            fileCallback.onReceiveValue(null);
+            fileCallback = null;
+        }
+        if (local != null) local.pause();
+        if (working) {  // the job's page is gone: end its notification
+            working = false;
+            WorkService.end(this);
+        }
+        long now = System.currentTimeMillis();
+        boolean again = now - lastGone < 60_000;
+        lastGone = now;
+        if (again || isFinishing() || isDestroyed()) {
+            if (dead.getParent() instanceof android.view.ViewGroup) ((android.view.ViewGroup) dead.getParent()).removeView(dead);
+            dead.destroy();
+            toast("Reel Shelf's screen stopped again, so the app closed. Everything saved is kept: open it again.");
+            finish();
+            return;
+        }
+        showPage();  // replaces the lost WebView on screen
+        dead.destroy();
+        toast("Reel Shelf's screen stopped and was reopened. Everything saved is kept.");
     }
 
     /** The built-in page (not a web site) is showing: only it may use window.RN. */

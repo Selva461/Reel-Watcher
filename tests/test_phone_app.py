@@ -479,6 +479,32 @@ def test_java_keeps_the_model_check_out_of_the_way():
     assert stop.index("local.screen(false)") < stop.index("if (!working)")
 
 
+def test_java_survives_a_lost_page():
+    """When Android ends the WebView's renderer (memory at night, a crash), a WebViewClient that does not handle
+    onRenderProcessGone lets Android close the whole app. Pinned here because the Android classes cannot run on a
+    computer: the app's page is opened again (once a minute at most, never in a loop) after its work is stopped and its
+    notification ended, and the nightly run ends cleanly (what it saved stays saved)."""
+    app = LOCAL.parents[1] / "java" / "app" / "reelshelf"
+    activity = (app / "MainActivity.java").read_text(encoding="utf-8")
+    night = (app / "NightRun.java").read_text(encoding="utf-8")
+
+    def body(text, start, end):
+        a = text.index(start)
+        return text[a:text.index(end, a + len(start))]
+
+    gone = body(activity, "public boolean onRenderProcessGone(", "});")
+    assert "pageGone(view);" in gone and "return true;" in gone
+    page = body(activity, "private void pageGone(", "\n    }\n")
+    assert page.index("local.pause()") < page.index("WorkService.end(this)") < page.index("showPage();")
+    assert "now - lastGone < 60_000" in page and "finish();" in page  # a page lost again within a minute closes the app
+    assert page.index("showPage();") < page.rindex("dead.destroy();")  # the lost WebView leaves the screen before it is destroyed
+    assert "fileCallback.onReceiveValue(null)" in page
+    assert activity.count("new WebView(") == 1 and "web.loadUrl(LOCAL_PAGE)" in body(activity, "private void showPage()", "private void pageGone(")
+    assert "showPage();" in body(activity, "protected void onCreate(", "private void showPage()")
+    headless = body(night, "public boolean onRenderProcessGone(", "});")
+    assert "if (v == web) nightDone();" in headless and "return true;" in headless
+
+
 def test_bulk_paste_links_and_old_answers(phone):
     phone.open_with(hash_="#/add")
     phone.locator("#paste").fill("1 https://www.instagram.com/reel/R1aaaa/\n2 https://www.instagram.com/reel/R2bbbb/ 3 https://www.instagram.com/p/P3cccc/")
@@ -659,6 +685,18 @@ def test_hostile_text_is_shown_as_text(phone):
     phone.get_by_text("<img src=x onerror=window.__pwned=1>").first.wait_for()
     assert phone.evaluate("window.__pwned") is None
     assert phone.evaluate("document.documentElement.scrollWidth") <= 390
+
+
+def test_the_phone_bars_match_the_page():
+    """The status bar, the navigation bar, the window and the WebView behind the page use the page's own background, so
+    no band of another colour shows above or below it (the dark redesign changed --bg and left them behind)."""
+    import re
+    bg = re.search(r"--bg: (#[0-9A-Fa-f]{6});", (LOCAL / "app.css").read_text(encoding="utf-8")).group(1).upper()
+    res = LOCAL.parents[1] / "res" / "values" / "styles.xml"
+    assert re.search(r'<color name="ground">(#[0-9A-Fa-f]{6})</color>', res.read_text(encoding="utf-8")).group(1).upper() == bg
+    activity = (LOCAL.parents[1] / "java" / "app" / "reelshelf" / "MainActivity.java").read_text(encoding="utf-8")
+    assert f"web.setBackgroundColor(0xFF{bg[1:]});" in activity
+    assert f'<meta name="theme-color" content="{bg}">' in (LOCAL / "index.html").read_text(encoding="utf-8")
 
 
 def test_no_em_dash_in_the_built_in_app_files():

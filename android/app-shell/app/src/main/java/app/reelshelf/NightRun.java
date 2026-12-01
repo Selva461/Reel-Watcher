@@ -144,6 +144,14 @@ public class NightRun extends BroadcastReceiver {
                 public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
                     return !"file".equals(r.getUrl().getScheme());  // nothing else is opened at night
                 }
+
+                @Override
+                public boolean onRenderProcessGone(WebView v, android.webkit.RenderProcessGoneDetail d) {
+                    // Android ended the page (most often to free memory at night). Without this the whole app is closed.
+                    // What the run saved stays saved; tonight's run ends here and the next one starts at the usual hour.
+                    if (v == web) nightDone();  // stop() destroys it and the service ends
+                    return true;
+                }
             });
             web.loadUrl(MainActivity.LOCAL_PAGE + "#/night");
             ui.postDelayed(this::watchBattery, 60_000);

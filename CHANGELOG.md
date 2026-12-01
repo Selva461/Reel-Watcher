@@ -6,6 +6,17 @@ section here. A merge builds and tests the APK (kept as the workflow artifact); 
 notes and points `apk-latest` at it. Builds signed with the stable key (GitHub secrets `ANDROID_KEYSTORE_BASE64` and
 `ANDROID_KEYSTORE_PASSWORD`) install as updates over the previous version.
 
+## 1.3.32
+- **The app no longer closes when Android ends its screen.** Reel Shelf's screen runs in a separate part of Android
+  (the WebView renderer) that Android may end to free memory, most likely with a big library while the app is in the
+  background or during the nightly run. Until now that closed the whole app ("Reel Shelf keeps stopping"). Now the
+  screen is reopened by itself with a short message, and everything already saved is kept; the work it was doing stops
+  as if you had tapped Stop. If it happens again within a minute the app closes instead of reopening in a loop. A
+  nightly run whose screen is ended stops cleanly and the next one starts at the usual hour. Device check E80.
+- **The phone's bars match the new dark look.** The status bar, the navigation bar and the background shown while the
+  app opens still had the old colour after the redesign, so a lighter band showed above and below every screen. They
+  now use the page's own background.
+
 ## 1.3.31
 - **A ground-up visual redesign (dark).** A fresh, modern dark look across every screen: a deep-ink background,
   an indigo-violet accent with gradient primary buttons, elevated bordered cards, pill-shaped chips and tags, a
