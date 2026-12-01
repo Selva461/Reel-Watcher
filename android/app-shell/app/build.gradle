@@ -53,5 +53,5 @@ dependencies {
     // Offline speech to text (Vosk, Apache 2.0): the spoken words of a reel, on the phone. Its model (about 40 MB)
     // is downloaded only when you ask for it in Settings.
     implementation 'net.java.dev.jna:jna:5.13.0@aar'
-    implementation 'com.alphacephei:vosk-android:0.3.47@aar'
+    implementation 'com.alphacephei:vosk-android:0.3.75@aar'
 }
